@@ -1,6 +1,6 @@
 {
     "name": "@base-client/frame",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "description": "Electron 客户端工程化构建框架",
     "type": "commonjs",
     "main": "src/index.js",
@@ -62,7 +62,7 @@
         "eslint-plugin-n": "^18.5.0",
         "html-webpack-plugin": "^5.6.3",
         "jest": "^30.4.2",
-        "webpack": "^5.107.2",
+        "webpack": "^5.111.1",
         "webpack-dev-server": "^5.2.4"
     },
     "dependencies": {

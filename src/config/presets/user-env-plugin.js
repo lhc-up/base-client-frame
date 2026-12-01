@@ -29,6 +29,27 @@ function toDefinitions(env) {
     return defs;
 }
 
+/**
+ * 语法节点在源码中的位置（行、列）。
+ *
+ * webpack 5.111 起解析时不再在节点上记录 `loc`，改由 `parser.getLocation(node)` 按偏移计算
+ * （webpack 自己的插件也这样取）；更早的版本只有 `node.loc`。取不到时为 null。
+ * 把 undefined 赋给依赖的 `loc` 会让 5.111 的 `Dependency` 抛异常，编译失败。
+ *
+ * @param {import('webpack').javascript.JavascriptParser} parser
+ * @param {{ loc?: object }} node
+ * @returns {{ start: { line: number, column: number } } | null}
+ */
+function locationOf(parser, node) {
+    if (typeof parser.getLocation === 'function') {
+        return parser.getLocation(node);
+    }
+    if (node.loc) {
+        return node.loc;
+    }
+    return null;
+}
+
 class UserEnvPlugin extends webpack.DefinePlugin {
     constructor(env) {
         super(toDefinitions(env));
@@ -54,12 +75,18 @@ class UserEnvPlugin extends webpack.DefinePlugin {
                     if (this.declared.has(name)) return undefined;
                     let node = expression;
                     for (let i = members.length; i > 2; i--) node = node.object;
+                    const loc = locationOf(parser, node);
                     const dep = new ConstDependency('undefined', node.range);
-                    dep.loc = node.loc;
+                    if (loc) {
+                        dep.loc = loc;
+                    }
                     parser.state.module.addPresentationalDependency(dep);
                     if (!undeclared.has(name)) {
                         const resource = parser.state.module.resource || '';
-                        const line = node.loc ? node.loc.start.line : '?';
+                        let line = '?';
+                        if (loc && loc.start) {
+                            line = loc.start.line;
+                        }
                         undeclared.set(name, `${path.relative(compiler.context, resource)}:${line}`);
                     }
                     return true;
@@ -89,4 +116,4 @@ function userEnvPlugin(env) {
     return new UserEnvPlugin(env);
 }
 
-module.exports = { userEnvPlugin };
+module.exports = { userEnvPlugin, locationOf };
