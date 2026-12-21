@@ -3,6 +3,7 @@ const fse = require('fs-extra');
 const os = require('os');
 const asar = require('@electron/asar');
 const { derivePackageDescriptor } = require('./package-descriptor');
+const { stageBuiltinPackages } = require('./builtin-packages');
 const { DESCRIPTOR_FILE, RESOURCES_DIR, BUILTIN_PKG_DIR, APP_ICON_FILE, createLayout, toOutputRelative } = require('../paths');
 
 const ASAX_RE = /\.asax$/i;
@@ -23,7 +24,7 @@ function isBusinessResource(src) {
  * 把安装包 `resources/` 的内容整理到 `dist/resources/`，再由 electron-builder 整体复制（见 `applyPkgToBuilderConfig`）。
  *
  * 1. 项目 `resources/` 整体复制，跳过 `IGNORED_RESOURCE_FILES`
- * 2. `packages/` 中的内置包：`.asax`（分发名）改名为 `.asar`（落盘名）
+ * 2. 递归整理 `packages/` 中的内置包及 zip 中的包：第一层 `.asar` 用于安装，`dist/*.asax` 用于分发
  * 3. 自身包放入 `packages/`，落盘名为 `.asar`
  * 4. 项目有 `build/icon.png` 时复制为应用图标 `app-icon.png`（运行时由 toolkit BaseWindow 用作 Linux 窗口图标）
  *
@@ -43,26 +44,14 @@ function stageResources({ rootDir, distDir, pkgPath }) {
     fse.removeSync(stageDir);
 
     const srcDir = path.join(rootDir, RESOURCES_DIR);
+    const sourcePkgDir = path.join(srcDir, BUILTIN_PKG_DIR);
     if (fse.existsSync(srcDir)) {
-        fse.copySync(srcDir, stageDir, { filter: isBusinessResource });
+        fse.copySync(srcDir, stageDir, { filter: source => source !== sourcePkgDir && isBusinessResource(source) });
     }
     fse.ensureDirSync(pkgDir);
 
-    for (const name of fse.readdirSync(pkgDir)) {
-        if (!ASAX_RE.test(name)) {
-            continue;
-        }
-        const installedName = toInstalledName(name);
-        if (fse.existsSync(path.join(pkgDir, installedName))) {
-            throw new Error(`[base-client] ${RESOURCES_DIR}/${BUILTIN_PKG_DIR}/ 中 ${name} 与 ${installedName} 落盘名冲突：${BUILTIN_PKG_DIR}/${installedName}`);
-        }
-        fse.renameSync(path.join(pkgDir, name), path.join(pkgDir, installedName));
-    }
-
     const selfName = toInstalledName(path.basename(pkgPath));
-    if (fse.existsSync(path.join(pkgDir, selfName))) {
-        throw new Error(`[base-client] ${RESOURCES_DIR}/${BUILTIN_PKG_DIR}/ 中有与自身包同名的包，落盘名冲突：${BUILTIN_PKG_DIR}/${selfName}`);
-    }
+    stageBuiltinPackages({ sourceDir: sourcePkgDir, pkgDir, distDir, selfName, filter: isBusinessResource });
     fse.copySync(pkgPath, path.join(pkgDir, selfName));
 
     const sourceIcon = path.join(rootDir, 'build', 'icon.png');

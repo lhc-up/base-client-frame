@@ -5,6 +5,7 @@ const fse = require('fs-extra');
 // frame 依赖 @base-client/electron-builder：用记录调用的假实现代替
 jest.mock('@base-client/electron-builder', () => require('../helpers/mock-electron-builder'));
 const asar = require('@electron/asar');
+const AdmZip = require('adm-zip');
 
 /** 生产环境的入口 js 带 contenthash（`<name>.<hash8>.js`），按入口名找到唯一的那个文件 */
 function entryJs(dir, name) {
@@ -56,6 +57,18 @@ describe('E2E: pack（宿主 + 包模型）', () => {
         process.chdir(dir);
         require('@base-client/electron-builder')._clearLastCall();
 
+        const childSource = path.join(dir, 'child-source');
+        fse.outputJsonSync(path.join(childSource, 'package.json'), { name: 'child', version: '2.0.0', env: 'prod' });
+        const childArchive = path.join(dir, 'child.asax');
+        await asar.createPackage(childSource, childArchive);
+        const childBytes = fs.readFileSync(childArchive);
+        const zip = new AdmZip();
+        zip.addFile('platform/output/child-prod-v2.0.0.asax', childBytes);
+        const zipPath = path.join(dir, 'resources/packages/platform.zip');
+        fse.ensureDirSync(path.dirname(zipPath));
+        zip.writeZip(zipPath);
+        const originalZip = fs.readFileSync(zipPath);
+
         const cmd = require('../../src/cli/commands/pack');
         const { runCommand } = require('../../src/cli/index');
         await runCommand(cmd, { env: 'prod', platform: 'win', arch: 'x64' });
@@ -91,6 +104,10 @@ describe('E2E: pack（宿主 + 包模型）', () => {
             { from: 'dist/resources', to: '.' },
         ]));
         expect(fs.existsSync(path.join(dir, 'dist/resources/packages/minimal-pack-pkg-prod-v1.0.0.asar'))).toBe(true);
+        expect(fs.readFileSync(path.join(dir, 'dist/resources/packages/child-prod-v2.0.0.asar'))).toEqual(childBytes);
+        expect(fs.readFileSync(path.join(dir, 'dist/child-prod-v2.0.0.asax'))).toEqual(childBytes);
+        expect(fs.existsSync(path.join(dir, 'dist/resources/packages/platform.zip'))).toBe(false);
+        expect(fs.readFileSync(zipPath)).toEqual(originalZip);
     }, 120000);
 
     test('pack --pkg-only：只产出更新包，不编译宿主、不调用 electron-builder', async () => {
@@ -98,6 +115,8 @@ describe('E2E: pack（宿主 + 包模型）', () => {
         dirs.push(dir);
         process.chdir(dir);
         require('@base-client/electron-builder')._clearLastCall();
+        const zipPath = path.join(dir, 'resources/packages/platform.zip');
+        fse.outputFileSync(zipPath, 'not a zip: pkg-only must not inspect builtin resources');
 
         const cmd = require('../../src/cli/commands/pack');
         const { runCommand } = require('../../src/cli/index');
@@ -108,6 +127,8 @@ describe('E2E: pack（宿主 + 包模型）', () => {
         expect(fs.existsSync(path.join(dir, 'app/main/index.js'))).toBe(false);
         expect(fs.existsSync(path.join(dir, 'app/preload'))).toBe(false);
         expect(fs.existsSync(path.join(dir, 'dist/shell'))).toBe(false);
+        expect(fs.existsSync(path.join(dir, 'dist/resources'))).toBe(false);
+        expect(fs.readFileSync(zipPath, 'utf8')).toBe('not a zip: pkg-only must not inspect builtin resources');
         expect(require('@base-client/electron-builder')._getLastCall()).toBeFalsy();
     }, 120000);
 });

@@ -63,6 +63,7 @@ dev server 端口（`dev:web` 默认 9000，`dev:app` 默认 8023；`--port` 或
 |---|---|
 | `target` | `'app'` / `'web'` |
 | `name`、`productName`、`version` | `package.json` |
+| `debPackageName` | 完整宿主 `pack` 的最终 `deb.packageName`；未配置时沿用 electron-builder 的默认规则。其他命令及 `pack --pkg-only` 不注入 |
 | `env`、`envName` | `.env` 的 `BC_ENV`（未声明时取 `--env`）、`BC_ENV_NAME`（未声明时回退为 `env` 并输出构建警告） |
 | `platform`、`arch`、`dir`、`sign` | `pack` 的命令行参数，其他命令下为 `undefined` / `false` |
 | `encrypted`、`encryptKey` | 加密状态；产物加密暂不支持，`encrypted` 恒为 `false`、`encryptKey` 为 `undefined` |
@@ -73,6 +74,13 @@ dev server 端口（`dev:web` 默认 9000，`dev:app` 默认 8023；`--port` 或
 放进整体对象会让「整体引用 `__BC_BUILD__`」的产物每次都不一样（`contenthash` 失效、构建不可复现）。
 需要构建时间时逐字段读 `__BC_BUILD_TIME__`。
 
+Linux deb 包名只在 `electron-builder.config.js` 的 `deb.packageName` 配置一次；宿主升级安装时将
+`__BC_BUILD__.debPackageName` 传给 toolkit 的 `installApp(..., { packageName })`，不在业务代码重复填写。
+frame 会将同一值记录到宿主 `package.json` 的 `baseClient.debPackageName`（自动生成的产物记录，不是配置项）。
+Linux `installer` 会读取复用目录中的 `resources/app.asar`（`asar:false` 时读取 `resources/app/package.json`），
+核对该记录与当前配置；包名变化、旧产物无记录或记录无法读取时，须重新运行 `pack --dir`，不能直接套安装壳。
+Web、开发调试和单独更新包不因此读取安装配置；本能力只传递 deb 包名，不改变其他构建元数据的解析规则。
+
 ## 资源目录
 
 项目根目录的 `resources/` 是安装包 `resources/` 的镜像，凡是随安装包分发、运行时读取的资源都放这里。
@@ -80,11 +88,17 @@ dev server 端口（`dev:web` 默认 9000，`dev:app` 默认 8023；`--port` 或
 
 | 源码 | 安装包 |
 |---|---|
-| `resources/packages/*.asax`（内置的其他包） | `resources/packages/*.asar` |
+| `resources/packages/` 下各层 `.asax` / `.asar`（内置的其他包） | `resources/packages/*.asar`（展开到第一层） |
+| `resources/packages/` 下各层 zip 内的 `.asax` / `.asar` | `resources/packages/*.asar`（只提取包，不带 zip） |
 | —（自身的包，frame 构建） | `resources/packages/<name>-<env>-v<版本>.asar` |
 | `build/icon.png` | `resources/app-icon.png`（应用图标，toolkit `BaseWindow` 在 Linux 上用作窗口图标） |
 | `resources/` 下其他内容（如 `addons/`） | 原样复制 |
 | `.gitkeep`、`.gitignore`、`.DS_Store`、`Thumbs.db`、`desktop.ini` | 不复制 |
+
+完整 `pack` 同时将每个内置子应用输出为 `dist/<包文件名>.asax`，供更新发布；自身更新包也在 `dist/`。
+源目录和原 zip 保留不变，重复构建不需要重新投放；zip 内的其他文件和嵌套 zip 不提取。
+不同目录、zip 或自身包出现相同落盘文件名时报错，不覆盖。`resources/packages/` 之外的 zip 仍按普通资源复制。
+`pack --pkg-only` 只产出自身更新包，不整理内置资源或生成子应用副本。
 
 - 落盘名冲突（内置包与自身包同名、同一个包同时有 `.asax` 与 `.asar`）时构建报错。
 - 应用图标只来自 `build/icon.png`，项目不要在 `resources/` 里放图标；`resources/app-icon.png` 已存在时构建报错。

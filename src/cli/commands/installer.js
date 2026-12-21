@@ -4,6 +4,7 @@ const { TARGETS } = require('../../core/target');
 const { resolveBuilderConfig } = require('../../config/builder-config');
 const { adaptIcon } = require('../../pack/icon');
 const { generateShellScripts } = require('../../pack/shell');
+const { resolveDebPackageName, assertDebPackageName } = require('../../pack/deb-package-name');
 const { runBuilder } = require('../../electron/resolve-electron-builder');
 const { assertLoongTargetSupported } = require('../../electron/loong');
 const {
@@ -35,6 +36,10 @@ module.exports = {
 
         // 阶段 A 子集：不清 dist、不派生 __BC_BUILD__、不读 bc.config
         const mergedBuilderConfig = resolveBuilderConfig(ctx, pkgJson);
+        const unpackedPath = path.resolve(rootDir, 'dist', computeUnpackedDir(ctx.cliOptions));
+        if (ctx.cliOptions.platform === 'linux') {
+            assertDebPackageName(unpackedPath, resolveDebPackageName(mergedBuilderConfig, pkgJson));
+        }
         await adaptIcon({ rootDir, distDir, mergedBuilderConfig });
         generateShellScripts({
             rootDir, distDir, mergedBuilderConfig,
@@ -44,8 +49,7 @@ module.exports = {
         });
 
         // 阶段 C：按 CLI 的 platform/arch 推导上次 pack --dir 的产物路径，作 prepackaged 输入
-        //   目录不存在 / 平台错配 → electron-builder 自然抛错，frame 不做前置校验
-        const unpackedPath = path.resolve(rootDir, 'dist', computeUnpackedDir(ctx.cliOptions));
+        // Linux 已核对宿主记录；其他目录/平台错误交给 electron-builder。
 
         const target = buildTargets(ctx.cliOptions);
         await runBuilder(target, {

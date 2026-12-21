@@ -43,11 +43,14 @@ loadEnv(.env + .env.<name>) → BC_ENV 兜底 → BC_* 子集注入 process.env
 `pack` 的三个阶段：
 
 - **阶段 A · 资源准备**：清空 `dist/`；计算加密状态与 `__BC_BUILD__`；合并 electron-builder 配置；适配 icon；生成安装/卸载 shell 脚本。
+- 完整宿主 `pack` 合并安装配置后、编译前，统一确定 `deb.packageName`，写入 `__BC_BUILD__.debPackageName` 与 `extraMetadata.baseClient.debPackageName`；未配置时复用 electron-builder `AppInfo.linuxPackageName` 的默认规则。业务只在现有 deb 配置中声明一次，安装校验读取编译值；不扩展其他 builder 元数据。
 - **阶段 B · 代码构建**：清空 `app/`；main（一次编译、宿主 `index` 与包 `pkg` 两个入口）/preload/renderer 生产编译；AES 加密渲染层（暂不支持：配置了 `encrypt` 时在阶段 A 直接报错，见 `docs/crypto-artifact-contract.md`）；更新包（`--dir` 也产出，作为内置包）；bytenode 宿主主进程字节码（可选）。
 - **`pack --pkg-only`**：只编译包主进程与 renderer 并产出更新包，跳过阶段 A、preload、bytenode 与阶段 C。
 - **阶段 C · 安装包打包**：按 platform/arch 构建 electron-builder targets 并执行；`--dir` 时校验 unpacked 目录。
+- 阶段 C 的 `stageResources` 递归整理 `resources/packages/` 下的 `.asax` / `.asar` 以及 zip 中的包：安装资源展开为第一层 `.asar`，另输出 `dist/*.asax` 供子应用更新分发。源文件与原 zip 不变，安装资源不携带这些 zip；同名包冲突报错。其他资源沿用复制契约，`--pkg-only` 不进入此步骤。
 
 `installer` 是阶段 A 子集 + 阶段 C：不清 `dist`、不派生 `__BC_BUILD__`、不读 bc.config，以上次 `pack --dir` 的 unpacked 目录作 prepackaged 输入。
+Linux 复用前读取实际宿主 `package.json` 的 `baseClient.debPackageName`（支持 asar 与目录形式），与当前最终包名核对；不一致、缺少或读不到记录时要求重新 `pack --dir`。不使用旁边可过时的构建目录记录；Windows/macOS 不增加该 Linux 专用检查。
 
 ## 4. ctx 契约
 

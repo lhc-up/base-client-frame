@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const fse = require('fs-extra');
 const asar = require('@electron/asar');
+const AdmZip = require('adm-zip');
 const {
     buildPkgAsar,
     stageResources,
@@ -141,6 +142,96 @@ describe('pack/pkg', () => {
             expect(fs.readFileSync(path.join(stageDir, 'packages/demo-prod-v1.2.3.asar'), 'utf8')).toBe('self');
             // 项目 resources/ 不被改动
             expect(fs.existsSync(path.join(rootDir, 'resources/packages/child-prod-v1.0.0.asax'))).toBe(true);
+            expect(fs.readFileSync(path.join(distDir, 'child-prod-v1.0.0.asax'), 'utf8')).toBe('child');
+            expect(fs.readFileSync(path.join(distDir, 'other-prod-v2.0.0.asax'), 'utf8')).toBe('other');
+        });
+
+        test('递归收集包并展开到第一层；原目录、普通业务资源保持不变', () => {
+            const source = path.join(rootDir, 'resources/packages');
+            fse.outputFileSync(path.join(source, 'build/a/child-prod-v1.0.0.asax'), 'child');
+            fse.outputFileSync(path.join(source, 'build/b/other-prod-v2.0.0.asar'), 'other');
+            fse.outputFileSync(path.join(source, 'build/readme.txt'), 'readme');
+            const stageDir = stageResources({ rootDir, distDir, pkgPath });
+            expect(listFiles(stageDir)).toEqual([
+                'packages/build/readme.txt',
+                'packages/child-prod-v1.0.0.asar',
+                'packages/demo-prod-v1.2.3.asar',
+                'packages/other-prod-v2.0.0.asar',
+            ]);
+            expect(fs.readFileSync(path.join(distDir, 'child-prod-v1.0.0.asax'), 'utf8')).toBe('child');
+            expect(fs.readFileSync(path.join(distDir, 'other-prod-v2.0.0.asax'), 'utf8')).toBe('other');
+            expect(fs.existsSync(path.join(source, 'build/a/child-prod-v1.0.0.asax'))).toBe(true);
+            expect(fs.existsSync(path.join(source, 'build/b/other-prod-v2.0.0.asar'))).toBe(true);
+        });
+
+        test('从质效平台 zip 提取真实子包；原 zip 保留，安装资源不带 zip，分发副本可读', async () => {
+            const childRoot = path.join(tmpRoot, 'zip-child');
+            fse.outputJsonSync(path.join(childRoot, 'package.json'), { name: 'child', env: 'prod', version: '1.0.0' });
+            fse.outputFileSync(path.join(childRoot, 'main.js'), 'module.exports = 42;');
+            const archive = path.join(tmpRoot, 'zip-child.asax');
+            await asar.createPackage(childRoot, archive);
+            const child = fs.readFileSync(archive);
+            const zip = new AdmZip();
+            zip.addFile('build/output/child-prod-v1.0.0.asax', child);
+            zip.addFile('other/other-prod-v2.0.0.asar', child);
+            zip.addFile('ignored.txt', Buffer.from('not a package'));
+            zip.addFile('nested.zip', Buffer.from('not recursively unpacked'));
+            const zipPath = path.join(rootDir, 'resources/packages/platform/output.zip');
+            fse.ensureDirSync(path.dirname(zipPath));
+            zip.writeZip(zipPath);
+            const original = fs.readFileSync(zipPath);
+
+            const stageDir = stageResources({ rootDir, distDir, pkgPath });
+            expect(listFiles(stageDir)).toEqual([
+                'packages/child-prod-v1.0.0.asar',
+                'packages/demo-prod-v1.2.3.asar',
+                'packages/other-prod-v2.0.0.asar',
+            ]);
+            for (const name of ['child-prod-v1.0.0', 'other-prod-v2.0.0']) {
+                expect(fs.readFileSync(path.join(stageDir, 'packages', `${name}.asar`))).toEqual(child);
+                const output = path.join(distDir, `${name}.asax`);
+                expect(fs.readFileSync(output)).toEqual(child);
+                expect(asar.extractFile(output, 'main.js').toString()).toBe('module.exports = 42;');
+            }
+            expect(fs.readFileSync(zipPath)).toEqual(original);
+            expect(stageResources({ rootDir, distDir, pkgPath })).toBe(stageDir);
+            expect(fs.readFileSync(zipPath)).toEqual(original);
+        });
+
+        test.each(['directory', 'zip'])('不同%s中的同名包不覆盖', kind => {
+            const source = path.join(rootDir, 'resources/packages');
+            fse.outputFileSync(path.join(source, 'child-prod-v1.0.0.asax'), 'first');
+            if (kind === 'zip') {
+                const zip = new AdmZip();
+                zip.addFile('output/child-prod-v1.0.0.asar', Buffer.from('second'));
+                zip.writeZip(path.join(source, 'platform.zip'));
+            } else {
+                fse.outputFileSync(path.join(source, 'nested/child-prod-v1.0.0.asar'), 'second');
+            }
+            expect(() => stageResources({ rootDir, distDir, pkgPath }))
+                .toThrow(/落盘名冲突：packages\/child-prod-v1\.0\.0\.asar/);
+        });
+
+        test('zip 内的包与自身包同名仍报错', () => {
+            const zip = new AdmZip();
+            zip.addFile('demo-prod-v1.2.3.asax', Buffer.from('other'));
+            const source = path.join(rootDir, 'resources/packages');
+            fse.ensureDirSync(source);
+            zip.writeZip(path.join(source, 'platform.zip'));
+            expect(() => stageResources({ rootDir, distDir, pkgPath })).toThrow(/与自身包同名/);
+        });
+
+        test('损坏的 zip 明确报错且保留源文件', () => {
+            const zipPath = path.join(rootDir, 'resources/packages/platform.zip');
+            fse.outputFileSync(zipPath, 'broken zip');
+            expect(() => stageResources({ rootDir, distDir, pkgPath })).toThrow(/无法读取内置包 zip：.*platform\.zip/);
+            expect(fs.readFileSync(zipPath, 'utf8')).toBe('broken zip');
+        });
+
+        test('其他资源中的 zip 原样分发，不当作子包解压', () => {
+            fse.outputFileSync(path.join(rootDir, 'resources/addons/data.zip'), 'business data');
+            const stageDir = stageResources({ rootDir, distDir, pkgPath });
+            expect(fs.readFileSync(path.join(stageDir, 'addons/data.zip'), 'utf8')).toBe('business data');
         });
 
         test('版本管理占位与系统生成的文件不复制，同目录业务文件照常复制', () => {

@@ -9,6 +9,7 @@ const { resolveBuilderConfig } = require('../../config/builder-config');
 const { runProductionBuild } = require('../../webpack-runner/run-build');
 const { adaptIcon } = require('../../pack/icon');
 const { generateShellScripts } = require('../../pack/shell');
+const { applyDebPackageName } = require('../../pack/deb-package-name');
 const { computeCryptoState } = require('../../pack/encrypt');
 const { buildPkgAsar, stageResources, applyPkgToBuilderConfig } = require('../../pack/pkg');
 const { runBuilder } = require('../../electron/resolve-electron-builder');
@@ -62,6 +63,7 @@ module.exports = {
         let mergedBuilderConfig;
         if (!pkgOnly) {
             mergedBuilderConfig = resolveBuilderConfig(ctx, pkgJson);
+            applyDebPackageName(mergedBuilderConfig, pkgJson, buildInfo);
             await adaptIcon({ rootDir, distDir, mergedBuilderConfig });
             generateShellScripts({
                 rootDir,
