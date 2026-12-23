@@ -106,6 +106,19 @@ Web、开发调试和单独更新包不因此读取安装配置；本能力只�
 - 业务不要再在 `electron-builder.config.js` 里为这些资源写 `extraResources`。
 - 运行时取资源根目录用 toolkit `main/libs/resourceRoot`。`build/icon.png` 是生成安装包图标的构建输入，留在 `build/`。
 
+## 本地运行数据目录
+
+frame 的 `paths` 定义源码和编译产物布局；运行数据由 toolkit 的 `main/paths` 与宿主业务管理。项目 `resources/`／安装包 `resources/` 是随版本分发的资源，区别于用户可写的 `UserData/Resource/`。
+
+| 类型 | 位置／职责 |
+|---|---|
+| 编译／打包输出 | 项目 `app/`、`dist/`、`dist/resources/`，由 frame 命令管理，不保存用户答案或持久缓存 |
+| 宿主用户数据 | 宿主入口通过 toolkit 设置 `<appData>/<宿主 name>`；子应用使用当前宿主的数据根 |
+| 业务运行数据 | `<userData>/UserData/Logs`、`Packages`、`Resource`、`Store`；具体文件及清理时机见 toolkit `docs/design/local-storage.md` |
+| 系统临时文件 | toolkit／业务产生的包副本、日志导出、安装程序等，生命周期由写入方定义，不由 frame 的构建清理代管 |
+
+完整运行目录清单维护在 toolkit 的 **`docs/design/local-storage.md`（本地目录与数据生命周期）**，业务扩展目录同时记录在各项目文档。新增落盘数据优先使用现有顶层目录中用途合适的子目录；新增顶层目录先讨论。
+
 ## bc.config.js
 
 `bc.config.js` 可以导出配置对象，也可以导出 `(ctx) => config`：
