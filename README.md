@@ -3,6 +3,8 @@
 Electron 客户端工程化构建框架。业务项目主要提供 `bc.config.js` 和
 `electron-builder.config.js`，由 frame 统一处理 Web、Electron、打包、安装器和子进程包（产物加密暂不支持）。
 
+维护资料：[历史原始设计](docs/design/history/README.md)、[待讨论的构建元数据问题](docs/plans/2026-09-25-effective-builder-metadata-discussion.md)。跨仓库阶段状态与重新 clone 说明见 [toolkit 交接文档](https://github.com/lhc-up/base-client-toolkit/blob/main/docs/design/migration-handoff-2026-12-25.md)。
+
 ## 安装
 
 ```bash
